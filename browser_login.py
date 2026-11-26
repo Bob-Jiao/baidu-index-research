@@ -7,6 +7,15 @@ from pathlib import Path
 
 
 def main():
+    argv = sys.argv[1:]
+    daily_api = '--daily-api' in argv
+    if daily_api:
+        argv.remove('--daily-api')
+    if '--help' in argv or '-h' in argv:
+        if daily_api:
+            return subprocess.run([sys.executable, str(Path(__file__).with_name('collect.py')), '--help']).returncode
+        from overview import run
+        return run(None, ['--help'])
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch(channel='msedge', headless=False)
@@ -19,9 +28,25 @@ def main():
             cookies = context.cookies('https://index.baidu.com/')
             if any(c['name'] in ('BDUSS', 'BDUSS_BFESS') and c['value'] for c in cookies):
                 print('Baidu login detected. Starting collector.', flush=True)
+                if not daily_api:
+                    import overview
+                    import importlib
+                    import traceback
+                    while True:
+                        try:
+                            result = overview.run(page, argv)
+                            browser.close()
+                            return result
+                        except Exception as exc:
+                            frame = traceback.extract_tb(exc.__traceback__)[-1]
+                            print('Collection stopped: '+type(exc).__name__+' at '+Path(frame.filename).name+':'+str(frame.lineno), flush=True)
+                            print('Session retained in memory. Type retry to retry after fixing the issue, or Enter to quit.', flush=True)
+                            if input().strip().lower() != 'retry':
+                                return 2
+                            importlib.reload(overview)
                 env = os.environ.copy()
                 env['BAIDU_COOKIE'] = '; '.join(c['name']+'='+c['value'] for c in cookies)
-                result = subprocess.run([sys.executable, str(Path(__file__).with_name('collect.py')), *sys.argv[1:]], env=env)
+                result = subprocess.run([sys.executable, str(Path(__file__).with_name('collect.py')), *argv], env=env)
                 browser.close()
                 return result.returncode
             page.wait_for_timeout(2000)
